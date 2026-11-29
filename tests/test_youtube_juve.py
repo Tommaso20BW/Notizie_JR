@@ -317,14 +317,14 @@ class GeminiTestoTests(unittest.TestCase):
 
 
 class TimeoutTests(unittest.TestCase):
-    def test_youtube_aspetta_al_massimo_90_secondi(self):
+    def test_youtube_aspetta_fino_a_5_minuti(self):
         visti = {}
         def genera(video, richiesta, **k):
             visti.update(k["config_extra"])
             return {"notizie": []}
         with patch.object(yj.bg, "_genera_json", side_effect=genera):
             yj.estrai("https://youtu.be/abcdefghijk", {})
-        self.assertEqual(visti["http_options"], {"timeout": 90000})
+        self.assertEqual(visti["http_options"], {"timeout": 300000})   # con 90 s i Flash migliori davano 504
 
 
 class RifinituraTests(unittest.TestCase):
@@ -339,13 +339,14 @@ class RifinituraTests(unittest.TestCase):
         visti = {}
 
         def genera(contenuto, prompt, **k):
-            visti["prompt"], visti["chiave"] = prompt, k["chiave"]
+            visti.setdefault("prompt", prompt)
+            visti["chiave"] = k["chiave"]
             return [{"n": 1, "testo": "Il **Manchester United** viene accostato a **McKennie**."},
                     {"n": 2, "testo": "x" * 400}]                  # troppo lungo: resta il vecchio
         with patch.object(yj.bg, "_genera_json", side_effect=genera):
             out = yj.rifinisci(self.notizie())
         self.assertEqual(out[0]["testo"], "Il **Manchester United** viene accostato a **McKennie**.")
-        self.assertEqual(out[1]["testo"], "**Yildiz** sta bene.")
+        self.assertEqual(out[1]["testo"], "**Yildiz** sta bene.")     # riscritto ancora lungo: resta la bozza
         self.assertEqual(visti["chiave"], "testi")
         self.assertIn("non è caldissimo", visti["prompt"])
 
@@ -353,3 +354,98 @@ class RifinituraTests(unittest.TestCase):
         with patch.object(yj.bg, "_genera_json", side_effect=RuntimeError("503 UNAVAILABLE")):
             out = yj.rifinisci(self.notizie())
         self.assertEqual(out[0]["testo"], "Accostamenti tra **McKennie** e lo **United**.")
+
+
+class ScritturaTests(unittest.TestCase):
+    """Un testo oltre i 240 caratteri non si taglia: si fa riscrivere più corto."""
+
+    @patch.object(yj, "MAX_CARATTERI", 240)
+    def test_troppo_lungo_si_riscrive(self):
+        lungo = "La **Juventus** " + "segue con attenzione il giocatore, " * 10 + "e valuta."
+        corto = "La **Juventus** segue il giocatore e valuta l'offerta."
+        richieste = []
+
+        def genera(contenuto, prompt, **k):
+            richieste.append(prompt)
+            return [{"n": 1, "testo": lungo}] if len(richieste) == 1 else [{"n": 1, "testo": corto}]
+        notizie = [{"argomento": "X", "fatti": ["La Juve segue il giocatore", "Valuta l'offerta"],
+                    "riscontro": "la Juve segue il giocatore e valuta l'offerta", "testo": lungo}]
+        with patch.object(yj.bg, "_genera_json", side_effect=genera):
+            out = yj.rifinisci(notizie)
+        self.assertEqual(out[0]["testo"], corto)
+        self.assertEqual(len(richieste), 2)
+        self.assertIn("troppi", richieste[1])
+        self.assertIn("- La Juve segue il giocatore", richieste[0])     # il materiale sono i fatti
+
+    @patch.object(yj, "MAX_CARATTERI", 240)
+    def test_sempre_lungo_frasi_intere(self):
+        lungo = ("La **Juventus** segue da settimane il difensore e ha già avuto un primo contatto con l'agente. "
+                 "La richiesta del club è di 30 milioni di euro, cifra che i bianconeri considerano alta. "
+                 "Si lavora a una formula con prestito e obbligo di riscatto legato alle presenze.")
+        with patch.object(yj.bg, "_genera_json", return_value=[{"n": 1, "testo": lungo}]):
+            out = yj.rifinisci([{"argomento": "X", "fatti": ["a"], "riscontro": "30", "testo": lungo}])
+        self.assertLessEqual(len(yj.visibile(out[0]["testo"])), 240)
+        self.assertTrue(out[0]["testo"].endswith("considerano alta."))
+
+
+class PezziTests(unittest.TestCase):
+    def test_trascrizione_lunga_in_pezzi_sovrapposti(self):
+        righe = [f"[{i // 60:02d}:{i % 60:02d}] frase numero {i} del video" for i in range(400)]
+        pezzi = yj.pezzi_trascrizione("\n".join(righe), lunghezza=3000, sovrapposizione=300)
+        self.assertGreater(len(pezzi), 3)
+        self.assertTrue(all(len(p) <= 3000 for p in pezzi))
+        tutte = set("\n".join(pezzi).splitlines())
+        self.assertEqual(tutte, set(righe))                              # nessuna riga persa
+        self.assertEqual(pezzi[1].splitlines()[0] in pezzi[0], True)      # riprende la fine del precedente
+
+    def test_corta_un_pezzo(self):
+        self.assertEqual(yj.pezzi_trascrizione("[00:01] ciao\n[00:02] Juve", lunghezza=3000), ["[00:01] ciao\n[00:02] Juve"])
+
+    def test_ogni_pezzo_letto(self):
+        visti = []
+
+        def genera(contenuto, prompt, **k):
+            visti.append(contenuto)
+            return {"notizie": [{"argomento": "Kalulu", "minuto": "00:10", "fatti": [f"{len(visti)}"],
+                                 "riscontro": "r", "tipo": "notizia", "importanza": "media"}]}
+        testo = "\n".join(f"[00:{i:02d}] parola " * 5 for i in range(60))
+        with patch.object(yj, "PEZZO", 1500), patch.object(yj.bg, "_genera_json", side_effect=genera):
+            voci = yj.notizie_gemini_testo(testo, {}, [])
+        self.assertEqual(len(visti), len(yj.pezzi_trascrizione(testo, 1500)))
+        self.assertGreater(len(visti), 1)
+        unite = yj.unisci_voci(voci)
+        self.assertEqual(len(unite), 1)                                  # stesso argomento: una notizia
+        self.assertEqual(len(unite[0]["fatti"]), len(visti))
+
+
+class UnisciTests(unittest.TestCase):
+    def test_stesso_argomento_o_protagonista(self):
+        voci = [{"argomento": "Sorloth", "minuto": "09:00", "fatti": ["Accordo col giocatore"], "riscontro": "a",
+                 "importanza": "media", "tono": "valutazione", "protagonista": "Sorloth"},
+                {"argomento": "Yildiz rinnovo", "minuto": "02:00", "fatti": ["Rinnovo vicino"], "riscontro": "b",
+                 "importanza": "alta", "protagonista": "Yildiz"},
+                {"argomento": "Il centravanti", "minuto": "12:00", "fatti": ["Accordo col giocatore.", "Manca l'Atletico"],
+                 "riscontro": "c", "importanza": "alta", "tono": "ostacolo", "protagonista": "Alexander Sorloth"}]
+        unite = yj.unisci_voci(voci)
+        self.assertEqual([u["argomento"] for u in unite], ["Yildiz rinnovo", "Sorloth"])     # ordine del video
+        sorloth = unite[1]
+        self.assertEqual(sorloth["fatti"], ["Accordo col giocatore", "Manca l'Atletico"])    # niente doppioni
+        self.assertEqual((sorloth["importanza"], sorloth["tono"]), ("alta", "ostacolo"))
+        self.assertIn("c", sorloth["riscontro"])
+        self.assertTrue(sorloth["testo"])                                 # bozza se la scrittura non va
+
+
+class OpinioneEquilibrataTests(unittest.TestCase):
+    def test_indiscrezioni_prudenti_sono_notizie(self):
+        regola = yj.REGOLA_OPINIONE
+        self.assertIn("mi risulta", regola)
+        self.assertNotIn("Nel dubbio è opinione", yj.prompt({}, []))
+        self.assertIn("COMPLETO", yj.prompt_punti({}, []))
+
+
+class ProvaTests(unittest.TestCase):
+    def test_prova_non_manda_niente(self):
+        with patch.object(yj, "PROVA", True), patch.object(yj.bg, "_post_telegram_rich") as invio:
+            self.assertTrue(yj.invia(["<p>uno<br>x</p>"], "u", {}))
+            self.assertEqual(yj.avviso("ciao"), -1)
+        invio.assert_not_called()

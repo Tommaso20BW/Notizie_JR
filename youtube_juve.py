@@ -24,7 +24,12 @@ import bot_giornali as bg
 MAX_CARATTERI = int(os.getenv("YOUTUBE_MAX_CARATTERI", "240"))
 ATTESA = int(os.getenv("YOUTUBE_ATTESA", "900"))     # quanto aspettare un video non ancora leggibile (s)
 PAUSA = int(os.getenv("YOUTUBE_PAUSA", "120"))       # ogni quanto riprovare (s)
-TIMEOUT_GEMINI = int(os.getenv("YOUTUBE_TIMEOUT_GEMINI", "90"))   # risposta di un modello, poi il successivo (s)
+# risposta di un modello, poi il successivo (s): con 90 i Flash migliori non facevano in tempo (504)
+TIMEOUT_GEMINI = int(os.getenv("YOUTUBE_TIMEOUT_GEMINI", "300"))
+PEZZO = int(os.getenv("YOUTUBE_PEZZO", "12000"))            # caratteri di trascrizione letti per volta
+SOVRAPPOSIZIONE = int(os.getenv("YOUTUBE_SOVRAPPOSIZIONE", "1500"))   # ripresi dal pezzo prima
+RISCRITTURE = int(os.getenv("YOUTUBE_RISCRITTURE", "2"))     # tentativi per un testo oltre il limite
+PROVA = os.getenv("YOUTUBE_PROVA", "0").strip() == "1"       # stampa i post, non manda niente a Telegram
 ATTESA_GEMINI = int(os.getenv("YOUTUBE_ATTESA_GEMINI", "1800"))   # Gemini Flash occupato (503): quanto aspettare (s)
 ATTESA_SOTTOTITOLI = int(os.getenv("YOUTUBE_ATTESA_SOTTOTITOLI", "1800"))   # attesa massima dei sottotitoli (s)
 MESSAGGIO = os.getenv("YOUTUBE_MESSAGGIO", "").strip()   # messaggio del video su cui è stato toccato il pulsante
@@ -224,6 +229,27 @@ def nome_persona(persona, possibili, info):
     return possibili[0] if possibili else (info.get("canale") or "YouTube")
 
 
+REGOLA_OPINIONE = """
+- NOTIZIA o OPINIONE ("tipo"): è notizia ciò che chi parla riporta come informazione: cosa fa,
+  vuole o valuta il club, una trattativa, un contatto, un'offerta, una cifra, un infortunio, una
+  scelta dell'allenatore, anche se detta con prudenza ("mi risulta", "da quello che so", "la Juve
+  sta pensando a", "c'è stato un sondaggio", "potrebbe partire"). È opinione SOLO il suo giudizio
+  personale: commenti, consigli, critiche, pagelle, analisi tattiche, previsioni sue ("secondo me",
+  "io lo venderei", "la Juve dovrebbe", "mi stupirebbe", "sarebbe un errore"). Le opinioni vengono
+  scartate: se in un argomento ci sono fatti e opinioni, tieni i fatti (tipo notizia) e lascia
+  fuori le opinioni. Un fatto riportato non diventa opinione perché è detto con un "forse".
+""".strip()
+
+
+def _chi_parla(possibili):
+    if len(possibili) == 1:
+        return f'Parla {possibili[0]}: "persona" è sempre {possibili[0]}.'
+    if possibili:
+        return (f"Sul canale può parlare {' oppure '.join(possibili)} (o un ospite): riconosci chi parla "
+                '(voce, presentazione, titolo) e in "persona" metti chi dice quella notizia.')
+    return 'In "persona" metti nome e cognome di chi dice quella notizia.'
+
+
 def prompt(info, possibili, trascrizione=False):
     if len(possibili) == 1:
         chi = f'Parla {possibili[0]}: "persona" è sempre {possibili[0]}.'
@@ -261,11 +287,7 @@ Regole:
 - Non rafforzare e non attenuare: mantieni esattamente il grado di certezza ("potrebbe", "valuta",
   "c'è un contatto", "è vicino" non sono fatti certi) e le attribuzioni ("secondo il club…").
 - Condensare vuol dire togliere, non riformulare cambiando il senso.
-- NOTIZIA o OPINIONE ("tipo"): è notizia solo ciò che chi parla riporta come informazione (cosa fa,
-  vuole o valuta il club, una trattativa, un contatto, un infortunio, una scelta dell'allenatore).
-  Sono opinione i suoi commenti, giudizi, consigli e previsioni ("secondo me", "io farei", "la Juve
-  dovrebbe", "mi stupirebbe", critiche al mercato, analisi tattiche). Le opinioni verranno scartate:
-  non mescolarle dentro una notizia. Nel dubbio è opinione.
+{REGOLA_OPINIONE}
 - IMPORTANZA: alta = novità vera e concreta (trattativa, offerta, contatto, infortunio con tempi,
   scelta decisa); media = aggiornamento utile o retroscena (anche contatti e trattative del passato);
   bassa = dettaglio minore, cosa vaga o già nota; inutile = SOLO se non riguarda la Juventus (né il
@@ -328,7 +350,7 @@ SCHEMA_RIFINITURA = {
     "properties": {
         "testi": {
             "type": "array",
-            "description": "Un testo riscritto per ogni notizia, nello stesso ordine e con lo stesso numero.",
+            "description": "Un testo per ogni notizia, nello stesso ordine e con lo stesso numero.",
             "items": {"type": "object", "properties": {"n": {"type": "integer"}, "testo": {"type": "string"}},
                       "required": ["n", "testo"]},
         },
@@ -336,27 +358,27 @@ SCHEMA_RIFINITURA = {
     "required": ["testi"],
 }
 
-
-def prompt_rifinitura(notizie):
-    voci = "\n\n".join(f"[{i}] TESTO: {n.get('testo', '')}\n    RISCONTRO (parole dette nel video): "
-                        f"{n.get('riscontro', '')}" for i, n in enumerate(notizie, 1))
-    return f"""
-Sei il caporedattore del canale Telegram Juventus Reborn. Qui sotto ci sono notizie scritte di fretta
-da un video: rileggi ogni TESTO e riscrivilo in un italiano giornalistico naturale e scorrevole, che
-suoni bene letto da un tifoso.
-
-Regole:
-- Stessi fatti, stessa certezza ("potrebbe", "valuta", "non risulta" restano tali), stesse
-  attribuzioni: controlla tutto sul RISCONTRO. Non aggiungere nulla che non sia nel riscontro e non
-  togliere fatti importanti.
-- Frasi complete con soggetto e verbo. Mai elenchi di sostantivi ("Accostamenti tra X e Y."), mai
-  parentesi, niente "dunque"/"quindi" messi lì, niente calchi del parlato.
-- Grassetto: lascia tra ** i nomi di club, giocatori, allenatori e dirigenti, nient'altro.
-- Ogni nome UNA volta sola: poi "il giocatore", "il centrocampista", "i bianconeri", "il club".
-- AL MASSIMO {MAX_CARATTERI} caratteri per testo (spazi compresi, ** esclusi), MAI di più: un testo più
-  lungo viene buttato. Niente emoji, hashtag o HTML.
-- Non iniziare con il nome di chi parla.
-- Se un testo è già scritto bene, lascialo com'è.
+REGOLE_SCRITTURA = f"""
+- FEDELTÀ: solo quello che c'è nel MATERIALE. Stessi fatti, stessa certezza ("potrebbe", "valuta",
+  "c'è un sondaggio", "è vicino", "non risulta" restano tali), stesse attribuzioni ("secondo il
+  club…"), stessi nomi, cifre e date. Niente deduzioni, commenti o contesto aggiunto: nessun nome,
+  periodo ("in estate"), cifra, club o ruolo che non sia detto. Controlla ogni dettaglio sul RISCONTRO.
+- DIREZIONE: non confondere mai acquisto e cessione, arrivo e partenza, chi compra e chi vende.
+- Tieni i fatti che contano di più per un tifoso (cosa succede, chi, cifre, tempi); togli
+  ripetizioni, giri di parole e dettagli secondari. Ogni fatto si scrive una volta sola.
+- ITALIANO SCRITTO, NON PARLATO, da articolo di giornale: frasi complete con soggetto e verbo, in
+  terza persona, scorrevoli e naturali. Mai elenchi di sostantivi ("Accostamenti tra X e Y."), mai
+  parentesi, niente "dunque"/"quindi" a inizio frase, niente calchi del parlato ("non è calda" ->
+  "al momento non è concreta").
+- Non iniziare con il nome di chi parla: è già nella firma del post.
+- Grassetto: racchiudi tra ** i nomi di club, giocatori, allenatori e dirigenti (**Juventus**,
+  **Sorloth**). Nient'altro in grassetto.
+- Ogni nome UNA volta sola nello stesso testo: poi "il giocatore", "il centrocampista", "i
+  bianconeri", "il club", oppure unisci le frasi.
+- Importi in forma compatta: "30 milioni di euro" -> "30M€", "tra 40 e 50 milioni" -> "40-50M€".
+- Niente emoji, hashtag, titoli o HTML.
+- LUNGHEZZA: AL MASSIMO {MAX_CARATTERI} caratteri (spazi compresi, ** esclusi), MAI di più: un testo
+  più lungo viene scartato. Meglio 160-220 caratteri ben scritti che {MAX_CARATTERI} pieni.
 
 Esempi:
 NO: "Voci di un ritorno del **Chelsea** su **Kerim Alajbegović**, ma per la **Juventus** è un acquisto
@@ -369,33 +391,117 @@ centrocampista della **Juventus** non è calda."
 SÌ: "Il **Manchester United** di **Maurizio Pochettino** viene accostato a **Weston McKennie**, ma
 per gennaio i **Red Devils** cercano soprattutto un difensore e un centravanti: la pista per il
 centrocampista della **Juventus** al momento non è concreta."
+NO: "La **Juventus** si era informata su **Calhanoglu**, senza offerte all'**Inter**. Attualmente
+**Calhanoglu** dà la priorità al rinnovo con l'**Inter**."
+SÌ: "La **Juventus** si era informata su **Calhanoglu**, senza offerte all'**Inter**. Attualmente il
+giocatore dà la priorità al rinnovo con i nerazzurri."
+""".strip()
 
-Restituisci "testi": per ogni notizia il numero [n] e il testo riscritto, nello stesso ordine.
+
+def _materiale(notizia):
+    """Cosa sa chi scrive: i fatti estratti (o la bozza, se si è partiti dal video) e le parole dette."""
+    fatti = [str(f).strip() for f in notizia.get("fatti") or [] if str(f).strip()]
+    righe = [f"    - {f}" for f in fatti] or [f"    BOZZA: {notizia.get('bozza') or notizia.get('testo', '')}"]
+    return "\n".join(righe) + f"\n    RISCONTRO (parole dette nel video): {notizia.get('riscontro', '')}"
+
+
+def prompt_rifinitura(notizie):
+    voci = "\n\n".join(f"[{i}] ARGOMENTO: {n.get('argomento', '')}\n{_materiale(n)}"
+                        for i, n in enumerate(notizie, 1))
+    return f"""
+Sei il caporedattore del canale Telegram Juventus Reborn. Per ogni voce qui sotto c'è il MATERIALE
+preso da un video YouTube (i fatti detti e le parole esatte): scrivi la notizia da pubblicare, in un
+italiano giornalistico naturale e scorrevole, che suoni bene letto da un tifoso.
+
+Regole:
+{REGOLE_SCRITTURA}
+
+Restituisci "testi": per ogni voce il numero [n] e la notizia, nello stesso ordine, una per voce.
 
 {voci}
 """.strip()
 
 
+def prompt_accorcia(lunghe):
+    voci = "\n\n".join(f"[{i}] TESTO ({len(visibile(n['testo']))} caratteri, troppi): {n['testo']}\n{_materiale(n)}"
+                        for i, n in lunghe)
+    return f"""
+Sei il caporedattore del canale Telegram Juventus Reborn. Questi testi superano il limite di
+{MAX_CARATTERI} caratteri (spazi compresi, ** esclusi): riscrivili più corti, tra 150 e
+{MAX_CARATTERI - 20} caratteri, tenendo i fatti più importanti e lo stesso grado di certezza. Non
+tagliare a metà: riscrivi frasi complete e scorrevoli.
+
+Regole:
+{REGOLE_SCRITTURA}
+
+Restituisci "testi": per ogni voce il numero [n] e il testo riscritto.
+
+{voci}
+""".strip()
+
+
+def _chiedi_testi(richiesta, pensiero=4096):
+    testi = bg._genera_json("Notizie da scrivere.", richiesta, schema=SCHEMA_RIFINITURA, chiave="testi",
+                            prima_flash=True, solo_flash=True, cicli=2,
+                            config_extra={"thinking_config": {"thinking_budget": pensiero},
+                                          "http_options": {"timeout": TIMEOUT_GEMINI * 1000}})
+    return {int(t.get("n", 0)): " ".join(str(t.get("testo") or "").split())
+            for t in testi if isinstance(t, dict)}
+
+
+def _numeri_inventati(notizia):
+    """Cifre del testo che non compaiono nel materiale (solo per il log: può essere detta a parole)."""
+    fonte = " ".join([str(notizia.get("riscontro") or ""), " ".join(map(str, notizia.get("fatti") or []))])
+    return [c for c in dict.fromkeys(re.findall(r"\d+", visibile(notizia.get("testo", ""))))
+            if c not in fonte]
+
+
 def rifinisci(notizie):
-    """Secondo passaggio: Gemini rilegge i testi e li riscrive in buon italiano (stessi fatti).
-    Se non va, restano i testi della prima estrazione."""
+    """Secondo passaggio: Gemini scrive i testi dal materiale (fatti + parole dette), in buon italiano.
+    Un testo oltre MAX_CARATTERI non si taglia: si chiede di riscriverlo più corto (RISCRITTURE volte);
+    se resta lungo si tiene la bozza, se sta nel limite, altrimenti si accorcia a frasi intere.
+    Se Gemini non risponde restano i testi della prima estrazione."""
     if not notizie:
         return notizie
+    bozze = [n.get("testo", "") for n in notizie]
+    for notizia, bozza in zip(notizie, bozze):
+        notizia["bozza"] = bozza                              # il materiale resta quello di partenza
     try:
-        testi = bg._genera_json("Notizie da rileggere.", prompt_rifinitura(notizie), schema=SCHEMA_RIFINITURA,
-                                chiave="testi", prima_flash=True, solo_flash=True, cicli=2,
-                                config_extra={"thinking_config": {"thinking_budget": 4096},
-                                              "http_options": {"timeout": TIMEOUT_GEMINI * 1000}})
+        nuovi = _chiedi_testi(prompt_rifinitura(notizie))
     except Exception as e:                                    # noqa: BLE001 - meglio i testi grezzi che niente
-        print(f"Rilettura dei testi non riuscita ({e}): uso quelli della prima estrazione.")
-        return notizie
-    nuovi = {int(t.get("n", 0)): str(t.get("testo") or "").strip() for t in testi if isinstance(t, dict)}
+        print(f"Scrittura dei testi non riuscita ({e}): uso quelli della prima estrazione.")
+        nuovi = {}
     for i, notizia in enumerate(notizie, 1):
-        testo = nuovi.get(i, "")
-        if testo and len(visibile(testo)) <= MAX_CARATTERI:          # 240 al massimo: se sfora resta il vecchio
-            print(f"  [riletto] {notizia.get('argomento', '')}: {testo}")
-            notizia["testo"] = testo
+        if nuovi.get(i):
+            notizia["testo"] = nuovi[i]
+    for tentativo in range(1, RISCRITTURE + 1):
+        lunghe = [(i, n) for i, n in enumerate(notizie, 1) if len(visibile(n.get("testo", ""))) > MAX_CARATTERI]
+        if not lunghe:
+            break
+        print(f"Testi oltre {MAX_CARATTERI} caratteri: {len(lunghe)}, li faccio riscrivere ({tentativo}/{RISCRITTURE}).")
+        try:
+            corti = _chiedi_testi(prompt_accorcia(lunghe), pensiero=2048)
+        except Exception as e:                                # noqa: BLE001
+            print(f"Riscrittura non riuscita ({e}).")
+            break
+        for i, notizia in lunghe:
+            if corti.get(i):
+                notizia["testo"] = corti[i]
+    for notizia, bozza in zip(notizie, bozze):
+        testo = notizia.get("testo", "")
+        if len(visibile(testo)) > MAX_CARATTERI:
+            notizia["testo"] = bozza if bozza and len(visibile(bozza)) <= MAX_CARATTERI else _accorcia(testo)
+            print(f"  [ancora lungo, uso {'la bozza' if notizia['testo'] == bozza else 'le frasi intere'}] "
+                  f"{notizia.get('argomento', '')}")
+        print(f"  [scritto, {len(visibile(notizia['testo']))} car.] {notizia.get('argomento', '')}: {notizia['testo']}")
+        dubbi = _numeri_inventati(notizia)
+        if dubbi:
+            print(f"      ⚠️ cifre non trovate nel riscontro: {', '.join(dubbi)}")
     return notizie
+
+
+def _riassunto(notizia):
+    return (notizia.get("testo") or " | ".join(map(str, notizia.get("fatti") or [])))[:200]
 
 
 def solo_notizie(notizie, possibili, info):
@@ -404,10 +510,10 @@ def solo_notizie(notizie, possibili, info):
     for notizia in notizie:
         notizia["persona"] = nome_persona(notizia.get("persona"), possibili, info)
         if str(notizia.get("tipo") or "notizia").lower() == "opinione":
-            print(f"  [scartata, opinione] {notizia.get('argomento', '')}: {notizia.get('testo', '')[:160]}")
+            print(f"  [scartata, opinione] {notizia.get('argomento', '')}: {_riassunto(notizia)}")
             continue
         if str(notizia.get("importanza") or "").lower() == "inutile":
-            print(f"  [scartata, inutile] {notizia.get('argomento', '')}: {notizia.get('testo', '')[:160]}")
+            print(f"  [scartata, inutile] {notizia.get('argomento', '')}: {_riassunto(notizia)}")
             continue
         tenute.append(notizia)
     return tenute
@@ -461,24 +567,192 @@ def trascrivi_supadata(url, dormi=time.sleep, get=None):
                      for c in contenuto or [] if str(c.get("text", "")).strip())
 
 
+SCHEMA_PUNTI = {
+    "type": "object",
+    "properties": {
+        "notizie": {
+            "type": "array",
+            "description": ("Una voce per ARGOMENTO (un giocatore, una trattativa, un tema) che riguarda la "
+                            "Juventus, nell'ordine del video. Vuota se non si parla della Juventus."),
+            "items": {
+                "type": "object",
+                "properties": {
+                    "argomento": {"type": "string", "description": "Di cosa parla, in poche parole (es. 'Sorloth')."},
+                    "minuto": {"type": "string", "description": "Minuto del video in cui inizia (mm:ss)."},
+                    "persona": {"type": "string", "description": "Nome e cognome di chi lo dice nel video."},
+                    "fatti": {
+                        "type": "array", "items": {"type": "string"},
+                        "description": ("Ogni informazione detta su questo argomento, una per elemento, in "
+                                        "italiano chiaro: stessi fatti, stessa certezza, nomi e cifre esatti."),
+                    },
+                    "riscontro": {
+                        "type": "string",
+                        "description": ("Le frasi dette nel video su questo argomento, parola per parola: "
+                                        "devono bastare a controllare ogni fatto."),
+                    },
+                    "tipo": SCHEMA["properties"]["notizie"]["items"]["properties"]["tipo"],
+                    "importanza": SCHEMA["properties"]["notizie"]["items"]["properties"]["importanza"],
+                    "tono": {"type": "string", "enum": list(TONI), "description": "Che tipo di notizia è."},
+                    "protagonista": {"type": "string", "description": "Cognome del protagonista (giocatore o allenatore), vuoto se nessuno."},
+                    "protagonista_juve": {"type": "boolean", "description": "Il protagonista è tesserato della Juventus."},
+                    "nazione": {"type": "string", "description": "Codice ISO a 2 lettere della nazionalità del protagonista, vuoto se non è un giocatore."},
+                },
+                "required": ["argomento", "minuto", "persona", "fatti", "riscontro", "tipo", "importanza", "tono",
+                             "protagonista", "protagonista_juve", "nazione"],
+            },
+        },
+    },
+    "required": ["notizie"],
+}
+
+
+def prompt_punti(info, possibili, pezzo=1, pezzi=1):
+    parte = (f"Questo è il pezzo {pezzo} di {pezzi} della trascrizione: può iniziare o finire a metà di un "
+             "discorso, usa quello che si capisce." if pezzi > 1 else "")
+    return f"""
+Leggi la trascrizione del video YouTube "{info.get('titolo', '')}" (canale {info.get('canale', '')}). {parte}
+{_chi_parla(possibili)}
+Devi trovare TUTTO quello che riguarda la Juventus: club, allenatore, dirigenti, squadra, giocatori
+della Juventus (anche in prestito) e giocatori accostati o legati alla Juventus (mercato, rinnovi,
+cessioni). Ignora tutto il resto. Non scrivere ancora le notizie: raccogli i fatti, un'altra persona
+le scriverà.
+
+Regole:
+- COMPLETO: non saltare niente che riguardi la Juve. Ogni giocatore, trattativa, contatto, sondaggio,
+  offerta, cifra, rinnovo, cessione, infortunio, rientro, squalifica, scelta di formazione, parole
+  dell'allenatore o dei dirigenti, retroscena: ognuno ha la sua voce, anche se se ne parla in una
+  frase sola. Una notizia persa è il danno più grave; una voce in più non fa male.
+- UNA VOCE PER ARGOMENTO: tutto quello che si dice sullo stesso giocatore o sulla stessa trattativa
+  va in una voce sola, anche se se ne parla in momenti diversi. Argomenti diversi in voci diverse.
+- "fatti": ogni informazione in una frase breve in italiano, fedele: stessi fatti, stessa certezza
+  ("potrebbe", "valuta", "c'è un sondaggio" non sono fatti certi), stesse attribuzioni, cifre, date e
+  nomi esatti. Niente deduzioni né contesto aggiunto. Non ripetere lo stesso fatto.
+- "riscontro": copia parola per parola le frasi della trascrizione su quell'argomento. Ogni fatto
+  deve trovarsi lì; se non c'è, toglilo.
+{REGOLA_OPINIONE}
+- IMPORTANZA: alta = novità vera e concreta (trattativa, offerta, contatto, infortunio con tempi,
+  scelta decisa); media = aggiornamento utile o retroscena (anche contatti e trattative del passato);
+  bassa = dettaglio minore, cosa vaga o già nota; inutile = SOLO se non riguarda la Juventus.
+- DIREZIONE: non confondere mai acquisto e cessione, arrivo e partenza, chi compra e chi vende.
+  "La Juve dovrebbe venderlo" non è "la Juve potrebbe prenderlo".
+- TEMA: capisci di cosa si parla dalle frasi intorno. Se si dice che un giocatore ci sarà o non ci
+  sarà in certe partite, si parla della sua disponibilità (infortunio, rientro, squalifica, scelta
+  tecnica), non del suo futuro né del mercato.
+- Nomi dei tesserati della Juventus, scritti così: {TESSERATI}. Se nella trascrizione c'è un nome
+  simile, usa questa grafia; non inventare nomi.
+{AVVISO_SOTTOTITOLI}
+- "tono": nuova, aggiornamento, valutazione (il club valuta), suggestione (ipotesi, nulla di
+  concreto), interesse (piace, è osservato), approfondimento, fatto (deciso, ufficiale), saltata,
+  ostacolo (problema, concorrenza), urgente, rientro (da infortunio), in_arrivo, soldi (cifre,
+  bilancio), accordo, dichiarazione (parole riportate), elogio, silenzio (nessun contatto, tutto fermo).
+- "protagonista": cognome del giocatore o allenatore principale (vuoto se nessuno);
+  "protagonista_juve": se è della Juventus; "nazione": la sua nazionalità (ISO, es. NO, FR).
+- Se non si parla della Juventus, restituisci una lista vuota.
+""".strip()
+
+
+def pezzi_trascrizione(testo, lunghezza=None, sovrapposizione=None):
+    """La trascrizione in pezzi da `lunghezza` caratteri, a righe intere; ogni pezzo riprende le ultime
+    righe del precedente (`sovrapposizione` caratteri), così un discorso a cavallo non si perde."""
+    lunghezza = lunghezza or PEZZO
+    sovrapposizione = min(SOVRAPPOSIZIONE if sovrapposizione is None else sovrapposizione, lunghezza // 3)
+    righe = [r for r in str(testo).splitlines() if r.strip()]
+    if len(righe) <= 1 and len(testo) > lunghezza:        # testo senza a capo: si divide alle frasi
+        righe = [r for r in re.split(r"(?<=[.!?])\s+", testo) if r.strip()]
+    pezzi, attuale = [], []
+    for riga in righe:
+        if attuale and sum(len(r) + 1 for r in attuale) + len(riga) > lunghezza:
+            pezzi.append("\n".join(attuale))
+            ripresa = []
+            for r in reversed(attuale):
+                if sum(len(x) + 1 for x in ripresa) + len(r) > sovrapposizione:
+                    break
+                ripresa.insert(0, r)
+            attuale = ripresa
+        attuale.append(riga)
+    if attuale and (not pezzi or "\n".join(attuale) not in pezzi[-1]):
+        pezzi.append("\n".join(attuale))
+    return pezzi or [str(testo)]
+
+
+def _secondi(minuto):
+    try:
+        parti = [int(p) for p in str(minuto).strip().split(":")]
+    except ValueError:
+        return 10 ** 6
+    secondi = 0
+    for p in parti:
+        secondi = secondi * 60 + p
+    return secondi
+
+
+def _stesso(a, b):
+    """Stesso argomento: stesso nome di argomento o stesso protagonista."""
+    if _chiave(a.get("argomento")) and _chiave(a.get("argomento")) == _chiave(b.get("argomento")):
+        return True
+    pa, pb = _semplice(a.get("protagonista")).split(), _semplice(b.get("protagonista")).split()
+    return bool(pa and pb and pa[-1] == pb[-1])
+
+
+def _peso(voce):
+    return IMPORTANZE.index(voce["importanza"]) if voce.get("importanza") in IMPORTANZE else 2
+
+
+def unisci_voci(voci):
+    """Voci dello stesso argomento (da pezzi diversi o ripetute) unite in una, fatti senza doppioni,
+    nell'ordine del video."""
+    unite = []
+    for voce in voci:
+        voce = {**voce, "fatti": [str(f).strip() for f in voce.get("fatti") or [] if str(f).strip()]}
+        uguale = next((u for u in unite if _stesso(u, voce)), None)
+        if not uguale:
+            unite.append(voce)
+            continue
+        for fatto in voce["fatti"]:
+            if all(_simile(_semplice(fatto), _semplice(f)) < 0.85 for f in uguale["fatti"]):
+                uguale["fatti"].append(fatto)
+        riscontro = " ".join(str(voce.get("riscontro") or "").split())
+        if riscontro and riscontro not in str(uguale.get("riscontro") or ""):
+            uguale["riscontro"] = f"{uguale.get('riscontro', '')} […] {riscontro}".strip(" […]")
+        if _peso(voce) < _peso(uguale):                     # si tiene l'importanza (e il tono) più alta
+            uguale["importanza"], uguale["tono"] = voce.get("importanza"), voce.get("tono") or uguale.get("tono")
+        if _secondi(voce.get("minuto")) < _secondi(uguale.get("minuto")):
+            uguale["minuto"] = voce.get("minuto")
+        for campo in ("protagonista", "nazione", "persona"):
+            uguale[campo] = uguale.get(campo) or voce.get(campo)
+    for voce in unite:
+        if not voce.get("testo"):
+            voce["testo"] = " ".join(voce["fatti"])          # bozza, se poi la scrittura non riesce
+    return sorted(unite, key=lambda v: _secondi(v.get("minuto")))
+
+
 def notizie_gemini_testo(testo, info, possibili):
-    """Gemini Flash legge la trascrizione (testo, non il video) e scrive le notizie."""
-    richiesta = prompt(info, possibili, trascrizione=True) + "\n" + AVVISO_SOTTOTITOLI
-    risposta = bg._genera_json(f"Trascrizione del video:\n{testo}", richiesta, schema=SCHEMA, intero=True,
-                               prima_flash=True, solo_flash=True, cicli=3,
-                               config_extra={"thinking_config": {"thinking_budget": 8192},
-                                             "http_options": {"timeout": TIMEOUT_GEMINI * 1000}})
-    return risposta.get("notizie") or []
+    """Gemini Flash legge la trascrizione un pezzo alla volta e raccoglie tutti i fatti sulla Juve."""
+    pezzi = pezzi_trascrizione(testo)
+    voci = []
+    for i, pezzo in enumerate(pezzi, 1):
+        if len(pezzi) > 1:
+            print(f"Pezzo {i}/{len(pezzi)} della trascrizione ({len(pezzo)} caratteri).")
+        risposta = bg._genera_json(f"Trascrizione del video:\n{pezzo}", prompt_punti(info, possibili, i, len(pezzi)),
+                                   schema=SCHEMA_PUNTI, intero=True, prima_flash=True, solo_flash=True, cicli=3,
+                                   config_extra={"thinking_config": {"thinking_budget": 8192},
+                                                 "http_options": {"timeout": TIMEOUT_GEMINI * 1000}})
+        trovate = risposta.get("notizie") or []
+        for voce in trovate:
+            print(f"  [trovato {voce.get('minuto', '?')}] {voce.get('argomento', '')} ({voce.get('tipo')}, "
+                  f"{voce.get('importanza')}): {' | '.join(map(str, voce.get('fatti') or []))[:300]}")
+        voci += trovate
+    return voci
 
 
 def estrai_da_trascrizione(url, info, trascrizione=None):
-    """Trascrizione Supadata -> notizie di Gemini Flash. Errore se non va: si passa al video."""
+    """Trascrizione Supadata -> fatti di Gemini Flash. Errore se non va: si passa al video."""
     possibili = persone_note(info)
     testo = trascrizione if trascrizione is not None else trascrivi_supadata(url)
     if len(testo.strip()) < 50:
         raise RuntimeError("trascrizione vuota")
     print(f"Trascrizione da Supadata: {len(testo)} caratteri.")
-    return solo_notizie(notizie_gemini_testo(testo, info, possibili), possibili, info)
+    return unisci_voci(solo_notizie(notizie_gemini_testo(testo, info, possibili), possibili, info))
 
 
 def _chiave(argomento):
@@ -604,6 +878,12 @@ def invia(posts, url, info):
         titolo = html.escape(info.get("titolo") or url, quote=False)
         return avviso(f'Nessuna notizia sulla Juventus in <a href="{html.escape(url)}">{titolo}</a>.',
                       info) is not None
+    if PROVA:
+        print(f"PROVA: {len(posts)} post, nessun invio a Telegram.")
+        for testo in posts:
+            print("-----")
+            print(testo)
+        return True
     ok = True
     for i, testo in enumerate(posts):
         if i:
@@ -617,6 +897,9 @@ def avviso(testo, info=None, resta=False):
     Gli avvisi d'attesa ("riprovo…") si cancellano appena il lavoro va avanti; gli altri
     CANCELLA_DOPO secondi dopo l'invio (a fine lavoro): restano solo le notizie.
     resta=True: non si cancella (oggi nessun avviso lo usa: anche "Gemini è occupato" se ne va)."""
+    if PROVA:
+        print(f"PROVA, avviso non inviato: {testo}")
+        return -1
     risposta = int(MESSAGGIO) if MESSAGGIO.isdigit() else None
     message_id = bg._post_telegram_rich(
         f"{intestazione((info or {}).get('canale') or 'YouTube')}<p>{testo}</p>", reply_to=risposta)

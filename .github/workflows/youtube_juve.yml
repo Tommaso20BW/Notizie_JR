@@ -14,6 +14,11 @@ on:
         required: false
         type: string
         default: ""
+      prova:
+        description: "Prova: scrive le notizie solo nel log, niente su Telegram"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   actions: write
@@ -47,6 +52,7 @@ jobs:
           YOUTUBE_SUPADATA: "1"
           YOUTUBE_URL: ${{ inputs.url }}
           YOUTUBE_MESSAGGIO: ${{ inputs.messaggio }}
+          YOUTUBE_PROVA: ${{ inputs.prova && '1' || '0' }}
         run: python -u youtube_juve.py
 
       - name: Pulisci la cronologia dei run
