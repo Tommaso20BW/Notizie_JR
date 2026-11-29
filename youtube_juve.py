@@ -642,7 +642,10 @@ Regole:
 {REGOLA_OPINIONE}
 - IMPORTANZA: alta = novità vera e concreta (trattativa, offerta, contatto, infortunio con tempi,
   scelta decisa); media = aggiornamento utile o retroscena (anche contatti e trattative del passato);
-  bassa = dettaglio minore, cosa vaga o già nota; inutile = SOLO se non riguarda la Juventus.
+  bassa = dettaglio minore, cosa vaga o già nota; inutile = se non riguarda la Juventus, oppure se è
+  solo cronaca di una partita già giocata: chi ha segnato, gli assist, chi ha giocato bene o male, il
+  risultato (sono già nei tabellini: non sono notizie per il canale). Infortuni, rientri e scelte
+  dell'allenatore emersi dalla partita invece sono notizie.
 - DIREZIONE: non confondere mai acquisto e cessione, arrivo e partenza, chi compra e chi vende.
   "La Juve dovrebbe venderlo" non è "la Juve potrebbe prenderlo".
 - TEMA: capisci di cosa si parla dalle frasi intorno. Se si dice che un giocatore ci sarà o non ci
