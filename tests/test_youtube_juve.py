@@ -169,7 +169,7 @@ class InvioTests(unittest.TestCase):
         with patch.object(yj.bg, "_post_telegram_rich", side_effect=lambda h, **k: inviati.append(h) or 1):
             yj.invia([], "https://www.youtube.com/watch?v=dQw4w9WgXcQ", {"titolo": ""})
         self.assertEqual(len(inviati), 1)
-        self.assertIn("Nessuna notizia", inviati[0])
+        self.assertEqual(inviati[0], "<p>Nessuna notizia sulla Juventus.</p>")   # niente titolo né nome
 
 
 class AttesaTests(unittest.TestCase):

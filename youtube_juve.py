@@ -888,9 +888,7 @@ def intestazione(persona):
 def invia(posts, url, info):
     """Solo i post, pronti da inoltrare sul canale. Senza notizie un avviso, per sapere che è finito."""
     if not posts:
-        titolo = html.escape(info.get("titolo") or url, quote=False)
-        return avviso(f'Nessuna notizia sulla Juventus in <a href="{html.escape(url)}">{titolo}</a>.',
-                      info) is not None
+        return avviso("Nessuna notizia sulla Juventus.", info, intestata=False) is not None   # risponde al video
     if PROVA:
         print(f"PROVA: {len(posts)} post, nessun invio a Telegram.")
         for testo in posts:
@@ -905,7 +903,7 @@ def invia(posts, url, info):
     return ok
 
 
-def avviso(testo, info=None, resta=False):
+def avviso(testo, info=None, resta=False, intestata=True):
     """Messaggio di servizio, in risposta al messaggio del video quando si parte dal pulsante.
     Gli avvisi d'attesa ("riprovo…") si cancellano appena il lavoro va avanti; gli altri
     CANCELLA_DOPO secondi dopo l'invio (a fine lavoro): restano solo le notizie.
@@ -914,8 +912,8 @@ def avviso(testo, info=None, resta=False):
         print(f"PROVA, avviso non inviato: {testo}")
         return -1
     risposta = int(MESSAGGIO) if MESSAGGIO.isdigit() else None
-    message_id = bg._post_telegram_rich(
-        f"{intestazione((info or {}).get('canale') or 'YouTube')}<p>{testo}</p>", reply_to=risposta)
+    testa = intestazione((info or {}).get("canale") or "YouTube") if intestata else ""
+    message_id = bg._post_telegram_rich(f"{testa}<p>{testo}</p>", reply_to=risposta)
     if message_id and not resta:
         _avvisi.append((message_id, time.monotonic()))
     return message_id
