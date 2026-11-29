@@ -238,6 +238,10 @@ REGOLA_OPINIONE = """
   "io lo venderei", "la Juve dovrebbe", "mi stupirebbe", "sarebbe un errore"). Le opinioni vengono
   scartate: se in un argomento ci sono fatti e opinioni, tieni i fatti (tipo notizia) e lascia
   fuori le opinioni. Un fatto riportato non diventa opinione perché è detto con un "forse".
+- Sono opinione anche (e vengono scartati): il racconto o il commento di una partita già giocata
+  (gol, errori, giocate, chi ha giocato bene o male, com'è andato il primo tempo), le analisi sulla
+  squadra ("è lunatica", "manca un'identità"), cosa la Juve "deve" fare, e le cose già risapute dette
+  come contesto (risultati, classifica, chi era infortunato a inizio stagione).
 """.strip()
 
 
@@ -371,6 +375,8 @@ REGOLE_SCRITTURA = f"""
   parentesi, niente "dunque"/"quindi" a inizio frase, niente calchi del parlato ("non è calda" ->
   "al momento non è concreta").
 - Non iniziare con il nome di chi parla: è già nella firma del post.
+- Solo notizie: niente giudizi, commenti o aggettivi di chi parla ("clamoroso", "divisivo",
+  "fortunatamente"), anche se sono nel materiale.
 - Grassetto: racchiudi tra ** i nomi di club, giocatori, allenatori e dirigenti (**Juventus**,
   **Sorloth**). Nient'altro in grassetto.
 - Ogni nome UNA volta sola nello stesso testo: poi "il giocatore", "il centrocampista", "i
@@ -624,6 +630,10 @@ Regole:
   frase sola. Una notizia persa è il danno più grave; una voce in più non fa male.
 - UNA VOCE PER ARGOMENTO: tutto quello che si dice sullo stesso giocatore o sulla stessa trattativa
   va in una voce sola, anche se se ne parla in momenti diversi. Argomenti diversi in voci diverse.
+  Un fatto che riguarda più giocatori insieme (es. "gli infortunati sono X, Y e Z", "si allenano a
+  parte X e Y") è UNA voce, non una per giocatore.
+- Nei "fatti" metti solo informazioni che contano per un tifoso: lascia fuori i dettagli di contorno
+  (età, compleanni, dove alloggia, quanto è durata una risposta) se non sono il punto del discorso.
 - "fatti": ogni informazione in una frase breve in italiano, fedele: stessi fatti, stessa certezza
   ("potrebbe", "valuta", "c'è un sondaggio" non sono fatti certi), stesse attribuzioni, cifre, date e
   nomi esatti. Niente deduzioni né contesto aggiunto. Non ripetere lo stesso fatto.
