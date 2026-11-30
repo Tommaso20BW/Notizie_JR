@@ -52,6 +52,9 @@ _ESCLUSI = ("preview", "exp", "tts", "live", "audio", "image", "embedding", "tra
             "translate", "omni", "robotics", "computer", "thinking")
 _STABILE = re.compile(r"^gemini-(\d+(?:\.\d+)?)-(flash|flash-lite)$")
 _modelli_scelti = None
+# Ultimo modello che ha risposto: le richieste dopo partono da lui (quando Google e' sotto carico
+# gli altri rispondono 503 e ripartire ogni volta dal primo fa perdere minuti).
+_modello_buono = None
 # Tempo massimo di una risposta di Gemini: se un modello non risponde si passa al successivo.
 TIMEOUT_GEMINI = int(os.getenv("GEMINI_TIMEOUT", "240"))   # secondi
 
@@ -311,6 +314,7 @@ def _genera_json(uploaded, prompt, schema=SCHEMA_NOTIZIE, config_extra=None, int
     si provano solo all'ultimo giro; solo_flash=True non usa mai i Flash-Lite (sbagliano coi video);
     cicli: quanti giri al massimo (predefinito MAX_CICLI_GEMINI); chiave: la lista attesa nella risposta;
     prima_lite=True prova prima i Flash-Lite (veloci, vanno bene per trascrivere), poi i Flash."""
+    global _modello_buono
     max_cicli = cicli or MAX_CICLI_GEMINI
     ultimo_errore = None
     modelli_con_quota_giornaliera_esaurita = set()
@@ -326,6 +330,8 @@ def _genera_json(uploaded, prompt, schema=SCHEMA_NOTIZIE, config_extra=None, int
             modelli = sorted(modelli, key=lambda m: "lite" in m)
             if (solo_flash or ciclo < max_cicli) and any("lite" not in m for m in modelli):
                 modelli = [m for m in modelli if "lite" not in m]
+        if _modello_buono in modelli:
+            modelli = [_modello_buono] + [m for m in modelli if m != _modello_buono]
         for modello in modelli:
             if modello in modelli_con_quota_giornaliera_esaurita:
                 continue
@@ -370,6 +376,7 @@ def _genera_json(uploaded, prompt, schema=SCHEMA_NOTIZIE, config_extra=None, int
                 notizie = parsed.get(chiave)
                 if not isinstance(notizie, list):
                     raise ValueError(f"Gemini non ha restituito la lista «{chiave}».")
+                _modello_buono = modello
                 return parsed if intero else notizie
 
             except Exception as e:

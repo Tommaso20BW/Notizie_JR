@@ -16,6 +16,24 @@ def _visibile(testo):
 
 
 class GeminiTests(unittest.TestCase):
+    def setUp(self):
+        bot_giornali._modello_buono = None
+        self.addCleanup(setattr, bot_giornali, "_modello_buono", None)
+
+    def test_dopo_una_risposta_parte_dal_modello_che_ha_risposto(self):
+        models = Mock()
+        models.generate_content.side_effect = [RuntimeError("503 UNAVAILABLE"), self._response(),
+                                               self._response()]
+        with (
+            patch.object(bot_giornali, "client", SimpleNamespace(models=models)),
+            patch.object(bot_giornali, "modelli_disponibili", lambda: ["primo-flash", "secondo-flash"]),
+            patch.object(bot_giornali.time, "sleep"),
+        ):
+            bot_giornali._genera_json(object(), "prompt", prima_flash=True, solo_flash=True)
+            bot_giornali._genera_json(object(), "prompt", prima_flash=True, solo_flash=True)
+        self.assertEqual([c.kwargs["model"] for c in models.generate_content.call_args_list],
+                         ["primo-flash", "secondo-flash", "secondo-flash"])
+
     def _response(self):
         return SimpleNamespace(
             parsed={"notizie": [{"testo": "Notizia"}]},
@@ -25,6 +43,7 @@ class GeminiTests(unittest.TestCase):
     def test_errore_500_o_504_passa_al_modello_successivo(self):
         for errore in ("500 INTERNAL. An internal error has occurred.",
                        "504 DEADLINE_EXCEEDED. The request timed out."):
+            bot_giornali._modello_buono = None
             models = Mock()
             models.generate_content.side_effect = [RuntimeError(errore), self._response()]
             with (

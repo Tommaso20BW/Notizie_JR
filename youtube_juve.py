@@ -16,6 +16,7 @@ import re
 import sys
 import time
 import unicodedata
+from urllib.parse import quote
 
 import requests
 
@@ -33,6 +34,10 @@ TIMEOUT_GEMINI = int(os.getenv("YOUTUBE_TIMEOUT_GEMINI", "300"))
 PEZZO = int(os.getenv("YOUTUBE_PEZZO", "12000"))            # caratteri di trascrizione letti per volta
 SOVRAPPOSIZIONE = int(os.getenv("YOUTUBE_SOVRAPPOSIZIONE", "1500"))   # ripresi dal pezzo prima
 RISCRITTURE = int(os.getenv("YOUTUBE_RISCRITTURE", "2"))     # tentativi per un testo oltre il limite
+# Sotto ogni notizia il testo per X, con le stesse regole delle News della Mini App ImageGEN
+# (cartelle app di ImageGEN_JR e LiveScore_JR, scaricate dal workflow). Senza: niente testo per X.
+IMAGEGEN_PATH = os.getenv("IMAGEGEN_PATH", "")
+TESTI_X = {}                                   # post HTML -> testo per X
 PROVA = os.getenv("YOUTUBE_PROVA", "0").strip() == "1"       # stampa i post, non manda niente a Telegram
 ATTESA_GEMINI = int(os.getenv("YOUTUBE_ATTESA_GEMINI", "1800"))   # Gemini Flash occupato (503): quanto aspettare (s)
 ATTESA_SOTTOTITOLI = int(os.getenv("YOUTUBE_ATTESA_SOTTOTITOLI", "1800"))   # attesa massima dei sottotitoli (s)
@@ -898,6 +903,42 @@ def post(testo, persona, iniziali):
             f"{FIRMA_JR}</p>")
 
 
+def testo_x(testo, persona, iniziali):
+    """Testo per X come le News della Mini App: emoji (bandiera dopo il tono), #nomi, "📲 @profilo".
+    None se le regole di ImageGEN non ci sono."""
+    try:
+        for cartella in filter(None, IMAGEGEN_PATH.split(os.pathsep)):
+            if cartella not in sys.path:
+                sys.path.append(cartella)
+        import notizie
+    except Exception as e:  # noqa: BLE001 - senza ImageGEN la notizia esce lo stesso
+        print(f"Testo per X non preparato (ImageGEN non disponibile: {type(e).__name__}: {e})")
+        return None
+    emoji_x = html.unescape(re.sub(r"<[^>]+>", "", iniziali)).strip()
+    fonte = f"\n\n📲 {persona}" if persona and persona != "YouTube" else ""
+    try:
+        return notizie.x_version(f"{emoji_x} {visibile(testo)}{fonte}".strip())
+    except Exception as e:  # noqa: BLE001
+        print(f"Testo per X non preparato: {type(e).__name__}: {e}")
+        return None
+
+
+def invia_x(testo, risposta):
+    """Il testo per X in risposta alla notizia: si copia tenendolo premuto, o il tasto apre X già scritto."""
+    peso = peso_x(testo)
+    etichetta = f"𝕏 Pubblica su X ({peso}/{X_LIMITE})" + (" ⚠️" if peso > X_LIMITE else "")
+    payload = {
+        "chat_id": bg.CHAT_ID,
+        "text": testo,
+        "link_preview_options": {"is_disabled": True},
+        "reply_markup": {"inline_keyboard": [[{
+            "text": etichetta, "url": "https://x.com/intent/post?text=" + quote(testo, safe="")}]]},
+    }
+    if risposta:
+        payload["reply_parameters"] = {"message_id": risposta, "allow_sending_without_reply": True}
+    return bg._post_telegram("sendMessage", payload, label="Testo per X")
+
+
 def prepara(notizie):
     """Post pronti per il canale, un argomento dopo l'altro. Voci con lo stesso argomento si uniscono
     (Gemini a volte lo divide lo stesso); un riassunto oltre il limite si accorcia, mai diviso in più messaggi."""
@@ -921,7 +962,11 @@ def prepara(notizie):
             print(f"      riscontro: «{frase[:600]}»")
         for parte in voce["parti"]:
             print(f"      {visibile(parte)}")
-            pronti.append(post(_accorcia(parte, limite({**voce, "persona": persona}, parte)), persona, iniziali))
+            testo = _accorcia(parte, limite({**voce, "persona": persona}, parte))
+            pronti.append(post(testo, persona, iniziali))
+            x = testo_x(testo, persona, iniziali)
+            if x:
+                TESTI_X[pronti[-1]] = x
     return pronti
 
 
@@ -938,12 +983,18 @@ def invia(posts, url, info):
         for testo in posts:
             print("-----")
             print(testo)
+            if TESTI_X.get(testo):
+                print(f"X ({peso_x(TESTI_X[testo])}/{X_LIMITE}):\n{TESTI_X[testo]}")
         return True
     ok = True
     for i, testo in enumerate(posts):
         if i:
             time.sleep(1)
-        ok = (bg._post_telegram_rich(testo) is not None) and ok
+        message_id = bg._post_telegram_rich(testo)
+        ok = (message_id is not None) and ok
+        if message_id is not None and TESTI_X.get(testo):
+            time.sleep(1)
+            invia_x(TESTI_X[testo], message_id)
     return ok
 
 

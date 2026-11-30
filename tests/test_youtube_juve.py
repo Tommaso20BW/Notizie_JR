@@ -22,6 +22,39 @@ def tearDownModule():
     _patch_cancella.stop()
 
 
+class TestoXTests(unittest.TestCase):
+    def setUp(self):
+        yj.TESTI_X.clear()
+
+    def test_testo_x_con_le_regole_di_imagegen(self):
+        import sys, types
+        finto = types.SimpleNamespace(x_version=lambda t: "X:" + t)
+        with patch.dict(sys.modules, {"notizie": finto}):
+            x = yj.testo_x("La **Juventus** su **Gianluca Scamacca**.", "Matteo Moretto",
+                           '<tg-emoji emoji-id="1">👀</tg-emoji><tg-emoji emoji-id="2">🇮🇹</tg-emoji>')
+        self.assertEqual(x, "X:👀🇮🇹 La Juventus su Gianluca Scamacca.\n\n📲 Matteo Moretto")
+
+    def test_senza_imagegen_niente_testo_x(self):
+        import sys
+        with patch.dict(sys.modules, {"notizie": None}):
+            self.assertIsNone(yj.testo_x("Testo.", "Matteo Moretto", ""))
+
+    def test_il_testo_x_arriva_in_risposta_alla_notizia(self):
+        yj.TESTI_X["<p>uno</p>"] = "👀🇮🇹 #Juventus\n\n📲 @MatteMoretto"
+        mandati = []
+        with patch.object(yj.bg, "_post_telegram_rich", return_value=55), \
+                patch.object(yj.bg, "_post_telegram", side_effect=lambda m, p, **k: mandati.append((m, p)) or 56), \
+                patch.object(yj.time, "sleep"):
+            self.assertTrue(yj.invia(["<p>uno</p>"], "u", {}))
+        metodo, payload = mandati[0]
+        self.assertEqual(metodo, "sendMessage")
+        self.assertEqual(payload["text"], "👀🇮🇹 #Juventus\n\n📲 @MatteMoretto")
+        self.assertEqual(payload["reply_parameters"]["message_id"], 55)
+        tasto = payload["reply_markup"]["inline_keyboard"][0][0]
+        self.assertTrue(tasto["url"].startswith("https://x.com/intent/post?text=%F0%9F%91%80"))
+        self.assertIn("/280", tasto["text"])
+
+
 class AvvisiSuperatiTests(unittest.TestCase):
     def setUp(self):
         _cancellati.clear()

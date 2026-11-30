@@ -32,6 +32,21 @@ jobs:
       - name: Scarica il repository
         uses: actions/checkout@v6
 
+      # Regole del testo per X (le stesse delle News della Mini App) e nomi delle squadre.
+      - name: Scarica ImageGEN e LiveScore (testo per X)
+        uses: actions/checkout@v6
+        with:
+          repository: Tommaso20BW/ImageGEN_JR
+          path: _imagegen
+          sparse-checkout: app
+
+      - name: Scarica LiveScore (squadre e nazioni)
+        uses: actions/checkout@v6
+        with:
+          repository: Tommaso20BW/LiveScore_JR
+          path: _livescore
+          sparse-checkout: livescore
+
       - name: Configura Python
         uses: actions/setup-python@v6
         with:
@@ -53,6 +68,7 @@ jobs:
           YOUTUBE_URL: ${{ inputs.url }}
           YOUTUBE_MESSAGGIO: ${{ inputs.messaggio }}
           YOUTUBE_PROVA: ${{ inputs.prova && '1' || '0' }}
+          IMAGEGEN_PATH: ${{ github.workspace }}/_imagegen/app:${{ github.workspace }}/_livescore
         run: python -u youtube_juve.py
 
       - name: Pulisci la cronologia dei run
@@ -62,7 +78,7 @@ jobs:
           KEEP: "0"
         run: |
           gh api "repos/${{ github.repository }}/actions/workflows/youtube_juve.yml/runs?status=completed&per_page=100" \
-            --jq '.workflow_runs | sort_by(.created_at) | reverse | .['"$KEEP"':] | .[].id' |
+            --jq '.workflow_runs | sort_by(.created_at) | reverse | .['"$KEEP"':] | ([.[] | select(.conclusion == "failure" or .conclusion == "timed_out")][:3] | map(.id)) as $tenuti | .[] | select(.id as $i | $tenuti | index($i) | not) | .id' |
           while read -r RUN_ID; do
             gh api -X DELETE "repos/${{ github.repository }}/actions/runs/$RUN_ID" >/dev/null 2>&1 || true
           done
