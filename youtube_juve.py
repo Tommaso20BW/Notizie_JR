@@ -3,7 +3,7 @@
 Si avvia dal workflow "Notizie da YouTube" (a mano o dal Comando Rapido dell'iPhone) con il link di
 un video. Gemini guarda il video direttamente dal link (niente sottotitoli da scaricare), tiene solo
 quello che riguarda la Juventus o giocatori legati alla Juve e lo riscrive come notizie pronte da
-pubblicare: al massimo 240 caratteri ciascuna, un solo messaggio per notizia. Le notizie arrivano sul bot
+pubblicare: il post su X sta nei 280 caratteri (contati come X), un solo messaggio per notizia. Le notizie arrivano sul bot
 JR (stessa chat di Notizie quotidiani) già nel formato del canale @Juventus_Reborn, una per
 messaggio, pronte da inoltrare: emoji iniziali, nomi in grassetto, foto e "Nome - YouTube" di chi
 parla (sul canale di Romano può essere anche Moretto), @Juventus_Reborn.
@@ -21,7 +21,11 @@ import requests
 
 import bot_giornali as bg
 
-MAX_CARATTERI = int(os.getenv("YOUTUBE_MAX_CARATTERI", "240"))
+MAX_CARATTERI = int(os.getenv("YOUTUBE_MAX_CARATTERI", "280"))   # tetto del testo (oltre al limite di X)
+X_LIMITE = 280          # il post intero su X: emoji, testo con i #, "📲 @fonte"
+# Sul post X oltre al testo: emoji iniziali (fino a 2) e spazio, riga vuota, "📲 " e un margine per
+# una bandiera della fonte. Ogni nome in grassetto su X prende un # (Gianluca #Scamacca).
+RISERVA_X = 5 + 2 + 3 + 2
 ATTESA = int(os.getenv("YOUTUBE_ATTESA", "900"))     # quanto aspettare un video non ancora leggibile (s)
 PAUSA = int(os.getenv("YOUTUBE_PAUSA", "120"))       # ogni quanto riprovare (s)
 # risposta di un modello, poi il successivo (s): con 90 i Flash migliori non facevano in tempo (504)
@@ -139,7 +143,7 @@ SCHEMA = {
                     "persona": {"type": "string", "description": "Nome e cognome di chi dice questa notizia nel video."},
                     "testo": {
                         "type": "string",
-                        "description": ("La notizia, nomi tra **. AL MASSIMO 240 caratteri, mai di più: condensa. "
+                        "description": (f"La notizia, nomi tra **. AL MASSIMO {MAX_CARATTERI} caratteri, mai di più. "
                                         "Mai la stessa cosa due volte."),
                     },
                     "tono": {"type": "string", "enum": list(TONI), "description": "Che tipo di notizia è."},
@@ -313,8 +317,9 @@ Regole:
   che si dice su Sorloth e la Juve è UN argomento, anche se se ne parla in momenti diversi del video).
   Raccogli tutto quello che riguarda lo stesso argomento in una sola voce.
 - Un solo testo per argomento, AL MASSIMO {MAX_CARATTERI} caratteri (spazi compresi, ** esclusi),
-  MAI di più: condensa togliendo ripetizioni, giri di parole e dettagli secondari, tieni solo i fatti
-  più importanti. Ogni fatto si scrive UNA volta sola: niente riepiloghi finali.
+  MAI di più: togli ripetizioni e giri di parole, tieni tutti i fatti che contano (anche altri club
+  interessati, motivi, tempi, cosa fanno agenti ed entourage). Ogni fatto si scrive UNA volta sola:
+  niente riepiloghi finali.
 - Argomenti diversi vanno in voci diverse: non unirli. Non spezzare un argomento in più voci.
 - Non ripetere la stessa informazione: un concetto detto più volte nel video va scritto una volta.
 - NOMI NON RIPETUTI: nello stesso testo un giocatore, un club o una persona si nomina UNA volta
@@ -383,8 +388,11 @@ REGOLE_SCRITTURA = f"""
   bianconeri", "il club", oppure unisci le frasi.
 - Importi in forma compatta: "30 milioni di euro" -> "30M€", "tra 40 e 50 milioni" -> "40-50M€".
 - Niente emoji, hashtag, titoli o HTML.
-- LUNGHEZZA: AL MASSIMO {MAX_CARATTERI} caratteri (spazi compresi, ** esclusi), MAI di più: un testo
-  più lungo viene scartato. Meglio 160-220 caratteri ben scritti che {MAX_CARATTERI} pieni.
+- LUNGHEZZA: ogni voce ha il suo LIMITE (caratteri, spazi compresi, ** esclusi): mai di più, un testo
+  più lungo viene scartato. Usa lo spazio: se il MATERIALE ha altri fatti veri (chi, motivi, tempi,
+  cifre, condizioni, altri club interessati, cosa fa l'entourage), mettili, fino a 20-40 caratteri
+  sotto il LIMITE. Mai riempire con cose non dette, ripetizioni o commenti: se il materiale è poco,
+  il testo resta corto.
 
 Esempi:
 NO: "Voci di un ritorno del **Chelsea** su **Kerim Alajbegović**, ma per la **Juventus** è un acquisto
@@ -412,7 +420,7 @@ def _materiale(notizia):
 
 
 def prompt_rifinitura(notizie):
-    voci = "\n\n".join(f"[{i}] ARGOMENTO: {n.get('argomento', '')}\n{_materiale(n)}"
+    voci = "\n\n".join(f"[{i}] ARGOMENTO: {n.get('argomento', '')} — LIMITE: {limite(n)} caratteri\n{_materiale(n)}"
                         for i, n in enumerate(notizie, 1))
     return f"""
 Sei il caporedattore del canale Telegram Juventus Reborn. Per ogni voce qui sotto c'è il MATERIALE
@@ -429,13 +437,14 @@ Restituisci "testi": per ogni voce il numero [n] e la notizia, nello stesso ordi
 
 
 def prompt_accorcia(lunghe):
-    voci = "\n\n".join(f"[{i}] TESTO ({len(visibile(n['testo']))} caratteri, troppi): {n['testo']}\n{_materiale(n)}"
+    voci = "\n\n".join(f"[{i}] TESTO ({peso_x(visibile(n['testo']))} caratteri, troppi; LIMITE: {limite(n)}): "
+                        f"{n['testo']}\n{_materiale(n)}"
                         for i, n in lunghe)
     return f"""
-Sei il caporedattore del canale Telegram Juventus Reborn. Questi testi superano il limite di
-{MAX_CARATTERI} caratteri (spazi compresi, ** esclusi): riscrivili più corti, tra 150 e
-{MAX_CARATTERI - 20} caratteri, tenendo i fatti più importanti e lo stesso grado di certezza. Non
-tagliare a metà: riscrivi frasi complete e scorrevoli.
+Sei il caporedattore del canale Telegram Juventus Reborn. Questi testi superano il loro LIMITE di
+caratteri (spazi compresi, ** esclusi): riscrivili più corti, 15-30 caratteri sotto il LIMITE,
+tenendo i fatti più importanti e lo stesso grado di certezza. Non tagliare a metà: riscrivi frasi
+complete e scorrevoli.
 
 Regole:
 {REGOLE_SCRITTURA}
@@ -481,10 +490,10 @@ def rifinisci(notizie):
         if nuovi.get(i):
             notizia["testo"] = nuovi[i]
     for tentativo in range(1, RISCRITTURE + 1):
-        lunghe = [(i, n) for i, n in enumerate(notizie, 1) if len(visibile(n.get("testo", ""))) > MAX_CARATTERI]
+        lunghe = [(i, n) for i, n in enumerate(notizie, 1) if troppo_lungo(n.get("testo", ""), n)]
         if not lunghe:
             break
-        print(f"Testi oltre {MAX_CARATTERI} caratteri: {len(lunghe)}, li faccio riscrivere ({tentativo}/{RISCRITTURE}).")
+        print(f"Testi oltre il limite di X: {len(lunghe)}, li faccio riscrivere ({tentativo}/{RISCRITTURE}).")
         try:
             corti = _chiedi_testi(prompt_accorcia(lunghe), pensiero=2048)
         except Exception as e:                                # noqa: BLE001
@@ -495,11 +504,13 @@ def rifinisci(notizie):
                 notizia["testo"] = corti[i]
     for notizia, bozza in zip(notizie, bozze):
         testo = notizia.get("testo", "")
-        if len(visibile(testo)) > MAX_CARATTERI:
-            notizia["testo"] = bozza if bozza and len(visibile(bozza)) <= MAX_CARATTERI else _accorcia(testo)
+        if troppo_lungo(testo, notizia):
+            notizia["testo"] = (bozza if bozza and not troppo_lungo(bozza, notizia)
+                                else _accorcia(testo, limite(notizia, testo)))
             print(f"  [ancora lungo, uso {'la bozza' if notizia['testo'] == bozza else 'le frasi intere'}] "
                   f"{notizia.get('argomento', '')}")
-        print(f"  [scritto, {len(visibile(notizia['testo']))} car.] {notizia.get('argomento', '')}: {notizia['testo']}")
+        print(f"  [scritto, {peso_x(visibile(notizia['testo']))}/{limite(notizia)} car.] "
+              f"{notizia.get('argomento', '')}: {notizia['testo']}")
         dubbi = _numeri_inventati(notizia)
         if dubbi:
             print(f"      ⚠️ cifre non trovate nel riscontro: {', '.join(dubbi)}")
@@ -634,6 +645,8 @@ Regole:
   parte X e Y") è UNA voce, non una per giocatore.
 - Nei "fatti" metti solo informazioni che contano per un tifoso: lascia fuori i dettagli di contorno
   (età, compleanni, dove alloggia, quanto è durata una risposta) se non sono il punto del discorso.
+  Il contesto che conta invece va tenuto: altri club interessati, motivi, tempi, condizioni, cosa
+  fanno agenti ed entourage.
 - "fatti": ogni informazione in una frase breve in italiano, fedele: stessi fatti, stessa certezza
   ("potrebbe", "valuta", "c'è un sondaggio" non sono fatti certi), stesse attribuzioni, cifre, date e
   nomi esatti. Niente deduzioni né contesto aggiunto. Non ripetere lo stesso fatto.
@@ -785,6 +798,37 @@ def visibile(testo):
     return html.unescape(re.sub(r"</?b>", "", testo).replace("**", ""))
 
 
+def peso_x(testo):
+    """Caratteri contati come X: lettere latine (anche accentate) e punteggiatura 1 (anche “ ” ’ –),
+    il resto 2 (€, emoji; una bandiera 2 in tutto)."""
+    n, meta = 0, False
+    for c in str(testo or ""):
+        cp = ord(c)
+        if 0x1F1E6 <= cp <= 0x1F1FF:                 # bandiera: due lettere, 2 in tutto
+            n += 0 if meta else 2
+            meta = not meta
+            continue
+        meta = False
+        if cp in (0x200D, 0xFE0F):                   # pezzi delle emoji composte
+            continue
+        n += 1 if cp <= 4351 or 8192 <= cp <= 8205 or 8208 <= cp <= 8223 or 8242 <= cp <= 8247 else 2
+    return n
+
+
+def limite(notizia, testo=None):
+    """Caratteri (contati come X) che il testo può avere perché il post su X stia nei 280: tolti emoji,
+    fonte ("📲 @NomeCognome") e un # per ogni nome in grassetto. Mai oltre MAX_CARATTERI."""
+    testo = notizia.get("testo", "") if testo is None else testo
+    persona = str(notizia.get("persona") or "")
+    profilo = 1 + len(re.sub(r"\W", "", persona)) if persona else 15
+    nomi = len(re.findall(r"\*\*.+?\*\*", testo))
+    return min(MAX_CARATTERI, X_LIMITE - RISERVA_X - profilo - nomi)
+
+
+def troppo_lungo(testo, notizia):
+    return peso_x(visibile(testo)) > limite(notizia, testo)
+
+
 def grassetto(testo):
     """**nome** -> <b>nome</b>; se i ** sono spaiati (es. dopo una divisione) si tolgono."""
     if testo.count("**") % 2:
@@ -798,7 +842,7 @@ def _accorcia(testo, limite=None):
     a una virgola o a uno spazio e si chiude con "…"."""
     limite = limite or MAX_CARATTERI
     testo = " ".join(testo.split())
-    if len(visibile(testo)) <= limite:
+    if peso_x(visibile(testo)) <= limite:
         return testo
 
     def chiudi(t):      # un ** rimasto spaiato dal taglio si toglie, gli altri grassetti restano
@@ -811,14 +855,14 @@ def _accorcia(testo, limite=None):
     tenute = ""
     for frase in frasi:
         prova = (tenute + " " + frase.strip()).strip()
-        if len(visibile(prova)) > limite:
+        if peso_x(visibile(prova)) > limite:
             break
         tenute = prova
     if tenute:
         return chiudi(tenute)
     for separatore in (r"[,;:]\s", r"\s"):
         tagli = [m.start() for m in re.finditer(separatore, testo)
-                 if len(visibile(testo[:m.start()])) <= limite - 1]
+                 if peso_x(visibile(testo[:m.start()])) <= limite - 1]
         if tagli:
             return chiudi(testo[:tagli[-1]]) + "…"
     return testo[:limite - 1] + "…"
@@ -877,7 +921,7 @@ def prepara(notizie):
             print(f"      riscontro: «{frase[:600]}»")
         for parte in voce["parti"]:
             print(f"      {visibile(parte)}")
-            pronti.append(post(_accorcia(parte), persona, iniziali))
+            pronti.append(post(_accorcia(parte, limite({**voce, "persona": persona}, parte)), persona, iniziali))
     return pronti
 
 
