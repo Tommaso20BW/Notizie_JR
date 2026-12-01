@@ -289,6 +289,18 @@ class OccupatoTests(unittest.TestCase):
         self.assertEqual(len(avvisi), 1)
         self.assertIn("Gemini è occupato", avvisi[0])
 
+    def test_avviso_in_risposta_al_video_senza_nome_canale(self):
+        mandati = []
+        info = {"canale": "Fabrizio Romano in Italiano"}
+        with patch.object(yj.bg, "_post_telegram_rich", side_effect=lambda h, **k: mandati.append(h) or 7), \
+                patch.object(yj, "_avvisi", []):
+            with patch.object(yj, "MESSAGGIO", "55"):
+                yj.avviso("⏳ attendo", info)
+            with patch.object(yj, "MESSAGGIO", ""):
+                yj.avviso("⏳ attendo", info)
+        self.assertEqual(mandati[0], "<p>⏳ attendo</p>")
+        self.assertIn("Fabrizio Romano in Italiano", mandati[1])   # senza video sopra il nome serve
+
     def test_avviso_finale_resta(self):
         yj._avvisi.clear()
         with patch.object(yj.bg, "_post_telegram_rich", return_value=7):

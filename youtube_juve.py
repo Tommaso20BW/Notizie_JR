@@ -1007,7 +1007,8 @@ def avviso(testo, info=None, resta=False, intestata=True):
         print(f"PROVA, avviso non inviato: {testo}")
         return -1
     risposta = int(MESSAGGIO) if MESSAGGIO.isdigit() else None
-    testa = intestazione((info or {}).get("canale") or "YouTube") if intestata else ""
+    # in risposta al messaggio del video il canale si vede già: niente intestazione ripetuta
+    testa = intestazione((info or {}).get("canale") or "YouTube") if intestata and risposta is None else ""
     message_id = bg._post_telegram_rich(f"{testa}<p>{testo}</p>", reply_to=risposta)
     if message_id and not resta:
         _avvisi.append((message_id, time.monotonic()))
