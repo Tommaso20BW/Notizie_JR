@@ -251,6 +251,25 @@ class OpinioniTests(unittest.TestCase):
         tenute = yj.solo_notizie(notizie, [], info)
         self.assertEqual([n["argomento"] for n in tenute], ["Kolo Muani", "Vecchio formato"])
 
+    def test_su_romano_solo_romano_e_moretto(self):
+        info = {"canale_url": "https://www.youtube.com/@FabrizioRomanoItaliano", "canale": "Fabrizio Romano"}
+        possibili = yj.persone_note(info)
+        notizie = [{"argomento": "Lewandowski", "tipo": "notizia", "testo": "a", "persona": "Fabrizio Romano"},
+                   {"argomento": "Kolo Muani", "tipo": "notizia", "testo": "b", "persona": "Tommaso Turci"},
+                   {"argomento": "Vicario", "tipo": "notizia", "testo": "c", "persona": "Tommy"},
+                   {"argomento": "Sorloth", "tipo": "notizia", "testo": "d", "persona": "Moretto"},
+                   {"argomento": "Senza nome", "tipo": "notizia", "testo": "e", "persona": ""}]
+        tenute = yj.solo_notizie(notizie, possibili, info)
+        self.assertEqual([n["argomento"] for n in tenute], ["Lewandowski", "Sorloth", "Senza nome"])
+        self.assertIn("quelle notizie non si usano", yj.prompt(info, possibili))
+        agresti = {"canale_url": "https://www.youtube.com/@RomeoAgresti", "canale": "Romeo Agresti"}
+        notizie = [{"argomento": "Yildiz", "tipo": "notizia", "testo": "a", "persona": "Romeo Agresti"},
+                   {"argomento": "Vicario", "tipo": "notizia", "testo": "b", "persona": "Fabrizio Romano"},
+                   {"argomento": "Gatti", "tipo": "notizia", "testo": "c", "persona": "Tommy"}]
+        tenute = yj.solo_notizie(notizie, yj.persone_note(agresti), agresti)
+        self.assertEqual([n["argomento"] for n in tenute], ["Yildiz"])
+        self.assertIn("quelle notizie non si usano", yj.prompt(agresti, yj.persone_note(agresti)))
+
     def test_prompt_con_tesserati(self):
         testo = yj.prompt({"titolo": "t", "canale": "c"}, [])
         self.assertIn("Carlo Pinsoglio", testo)

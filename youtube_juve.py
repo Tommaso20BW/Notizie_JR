@@ -256,21 +256,17 @@ REGOLA_OPINIONE = """
 
 def _chi_parla(possibili):
     if len(possibili) == 1:
-        return f'Parla {possibili[0]}: "persona" è sempre {possibili[0]}.'
+        return (f'Parla {possibili[0]}: le sue notizie hanno "persona" {possibili[0]}. Se una notizia la dice '
+                'un ospite o un altro giornalista, in "persona" metti il suo nome: quelle notizie non si usano.')
     if possibili:
         return (f"Sul canale può parlare {' oppure '.join(possibili)} (o un ospite): riconosci chi parla "
-                '(voce, presentazione, titolo) e in "persona" metti chi dice quella notizia.')
+                '(voce, presentazione, titolo) e in "persona" metti chi dice quella notizia. Se la dice '
+                'un ospite o un altro giornalista, in "persona" metti il suo nome: quelle notizie non si usano.')
     return 'In "persona" metti nome e cognome di chi dice quella notizia.'
 
 
 def prompt(info, possibili, trascrizione=False):
-    if len(possibili) == 1:
-        chi = f'Parla {possibili[0]}: "persona" è sempre {possibili[0]}.'
-    elif possibili:
-        chi = (f"Sul canale può parlare {' oppure '.join(possibili)} (o un ospite): riconosci chi parla "
-               '(voce, presentazione, titolo) e in "persona" metti chi dice quella notizia.')
-    else:
-        chi = 'In "persona" metti nome e cognome di chi dice quella notizia.'
+    chi = _chi_parla(possibili)
     return f"""
 {"Leggi la trascrizione di" if trascrizione else "Guarda e ascolta"} questo video YouTube ("{info.get('titolo', '')}", canale {info.get('canale', '')}).
 {chi}
@@ -531,6 +527,10 @@ def solo_notizie(notizie, possibili, info):
     tenute = []
     for notizia in notizie:
         notizia["persona"] = nome_persona(notizia.get("persona"), possibili, info)
+        if possibili and notizia["persona"] not in possibili:
+            # canali noti: solo le notizie di chi conta lì (Romano/Moretto, Agresti), non quelle degli ospiti
+            print(f"  [scartata, la dice {notizia['persona']}] {notizia.get('argomento', '')}: {_riassunto(notizia)}")
+            continue
         if str(notizia.get("tipo") or "notizia").lower() == "opinione":
             print(f"  [scartata, opinione] {notizia.get('argomento', '')}: {_riassunto(notizia)}")
             continue
