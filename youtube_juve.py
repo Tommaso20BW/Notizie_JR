@@ -923,16 +923,20 @@ def testo_x(testo, persona, iniziali):
         return None
 
 
-def invia_x(testo, risposta):
-    """Il testo per X in risposta alla notizia: si copia tenendolo premuto, o il tasto apre X già scritto."""
+def tasto_x(testo):
+    """Tasto sotto la notizia: apre X con il testo già scritto nel formato X."""
     peso = peso_x(testo)
     etichetta = f"𝕏 Pubblica su X ({peso}/{X_LIMITE})" + (" ⚠️" if peso > X_LIMITE else "")
+    return {"inline_keyboard": [[{"text": etichetta, "url": "https://x.com/intent/post?text=" + quote(testo, safe="")}]]}
+
+
+def invia_x(testo, risposta):
+    """Riserva: il testo per X in un messaggio a parte, se la notizia con il tasto non è partita."""
     payload = {
         "chat_id": bg.CHAT_ID,
         "text": testo,
         "link_preview_options": {"is_disabled": True},
-        "reply_markup": {"inline_keyboard": [[{
-            "text": etichetta, "url": "https://x.com/intent/post?text=" + quote(testo, safe="")}]]},
+        "reply_markup": tasto_x(testo),
     }
     if risposta:
         payload["reply_parameters"] = {"message_id": risposta, "allow_sending_without_reply": True}
@@ -990,11 +994,15 @@ def invia(posts, url, info):
     for i, testo in enumerate(posts):
         if i:
             time.sleep(1)
-        message_id = bg._post_telegram_rich(testo)
+        x = TESTI_X.get(testo)
+        # Un messaggio solo: la notizia per Telegram con sotto il tasto che la apre su X.
+        message_id = bg._post_telegram_rich(testo, reply_markup=tasto_x(x)) if x else None
+        if message_id is None:
+            message_id = bg._post_telegram_rich(testo)
+            if message_id is not None and x:
+                time.sleep(1)
+                invia_x(x, message_id)
         ok = (message_id is not None) and ok
-        if message_id is not None and TESTI_X.get(testo):
-            time.sleep(1)
-            invia_x(TESTI_X[testo], message_id)
     return ok
 
 

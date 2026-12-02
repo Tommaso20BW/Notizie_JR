@@ -881,11 +881,13 @@ def _post_telegram(method, payload, *, label):
     return None
 
 
-def _post_telegram_rich(rich_html, reply_to=None):
+def _post_telegram_rich(rich_html, reply_to=None, reply_markup=None):
     payload = {
         "chat_id": CHAT_ID,
         "rich_message": {"html": rich_html},
     }
+    if reply_markup:
+        payload["reply_markup"] = reply_markup
     if reply_to is not None:
         payload["reply_parameters"] = {
             "message_id": reply_to,

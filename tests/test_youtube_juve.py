@@ -39,10 +39,24 @@ class TestoXTests(unittest.TestCase):
         with patch.dict(sys.modules, {"notizie": None}):
             self.assertIsNone(yj.testo_x("Testo.", "Matteo Moretto", ""))
 
-    def test_il_testo_x_arriva_in_risposta_alla_notizia(self):
+    def test_un_messaggio_solo_con_il_tasto_per_x(self):
+        yj.TESTI_X["<p>uno</p>"] = "👀🇮🇹 #Juventus\n\n📲 @MatteMoretto"
+        rich, altri = [], []
+        with patch.object(yj.bg, "_post_telegram_rich", side_effect=lambda t, **k: rich.append((t, k)) or 55), \
+                patch.object(yj.bg, "_post_telegram", side_effect=lambda *a, **k: altri.append(a)), \
+                patch.object(yj.time, "sleep"):
+            self.assertTrue(yj.invia(["<p>uno</p>"], "u", {}))
+        self.assertEqual(altri, [])                                       # niente secondo messaggio
+        ((testo, k),) = rich
+        self.assertEqual(testo, "<p>uno</p>")
+        tasto = k["reply_markup"]["inline_keyboard"][0][0]
+        self.assertTrue(tasto["url"].startswith("https://x.com/intent/post?text=%F0%9F%91%80"))
+        self.assertIn("/280", tasto["text"])
+
+    def test_se_il_tasto_non_va_il_testo_x_arriva_in_risposta(self):
         yj.TESTI_X["<p>uno</p>"] = "👀🇮🇹 #Juventus\n\n📲 @MatteMoretto"
         mandati = []
-        with patch.object(yj.bg, "_post_telegram_rich", return_value=55), \
+        with patch.object(yj.bg, "_post_telegram_rich", side_effect=lambda t, **k: None if k.get("reply_markup") else 55), \
                 patch.object(yj.bg, "_post_telegram", side_effect=lambda m, p, **k: mandati.append((m, p)) or 56), \
                 patch.object(yj.time, "sleep"):
             self.assertTrue(yj.invia(["<p>uno</p>"], "u", {}))
